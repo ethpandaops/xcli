@@ -42,21 +42,32 @@ func (d *Discovery) DiscoverRepos(ctx context.Context) (*config.LabReposConfig, 
 		Lab:        filepath.Join(d.basePath, constants.RepoLab),
 	}
 
-	// Map of repo names to their paths, GitHub repo names, and optional branches
-	repoMap := map[string]struct {
+	// Ordered so lab is discovered before lab-backend, allowing lab-backend to
+	// resolve to the unified lab/backend directory when present.
+	repoList := []struct {
+		name     string
 		path     *string
 		repoName string
 		branch   string // Optional: branch to checkout after cloning
 	}{
-		"cbt":                 {&repos.CBT, constants.RepoCBT, ""},
-		constants.RepoXatuCBT: {&repos.XatuCBT, constants.RepoXatuCBT, ""},
-		"cbt-api":             {&repos.CBTAPI, constants.RepoCBTAPI, ""},
-		"lab-backend":         {&repos.LabBackend, constants.RepoLabBackend, ""},
-		constants.RepoLab:     {&repos.Lab, constants.RepoLab, "release/frontend"},
+		{"cbt", &repos.CBT, constants.RepoCBT, ""},
+		{constants.RepoXatuCBT, &repos.XatuCBT, constants.RepoXatuCBT, ""},
+		{"cbt-api", &repos.CBTAPI, constants.RepoCBTAPI, ""},
+		{constants.RepoLab, &repos.Lab, constants.RepoLab, "release/frontend"},
+		{constants.RepoLabBackend, &repos.LabBackend, constants.RepoLabBackend, ""},
 	}
 
 	// Check each repository
-	for name, info := range repoMap {
+	for _, info := range repoList {
+		name := info.name
+
+		// Prefer the unified backend directory inside the lab repo when present.
+		if name == constants.RepoLabBackend {
+			if unified := d.resolveLabBackendPath(repos.Lab, *info.path); unified != *info.path {
+				*info.path = unified
+			}
+		}
+
 		// Validate repository with spinner
 		var validationErr error
 
@@ -115,6 +126,17 @@ func (d *Discovery) DiscoverRepos(ctx context.Context) (*config.LabReposConfig, 
 	}
 
 	return repos, nil
+}
+
+// resolveLabBackendPath prefers the unified <lab>/backend Go module when present,
+// falling back to the standalone lab-backend directory.
+func (d *Discovery) resolveLabBackendPath(labPath, standalonePath string) string {
+	unifiedPath := filepath.Join(labPath, "backend")
+	if d.fileExists(filepath.Join(unifiedPath, "go.mod")) {
+		return unifiedPath
+	}
+
+	return standalonePath
 }
 
 // validateRepo checks if a repository exists and has expected structure.
